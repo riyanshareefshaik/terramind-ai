@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avatar viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1f24; color: #e8e8ea; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #ui { position: absolute; left: 12px; top: 12px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 520px; }
+  #ui button { background: #2d3139; color: inherit; border: 1px solid #444a55; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  #ui button.on { background: #3d6bd6; border-color: #3d6bd6; }
+  #msg { position: absolute; left: 12px; bottom: 12px; opacity: .7; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="ui"></div>
+<div id="msg">Loading avatar.glb…</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1d1f24);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.05, 50);
+camera.position.set(0.6, 1.4, 4.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.0, 0); controls.update();
+const key = new THREE.DirectionalLight(0xfff2e6, 2.2); key.position.set(-1.5, 3, 3); key.castShadow = true;
+scene.add(key, new THREE.HemisphereLight(0xdde6ff, 0x30281f, 0.6));
+const floor = new THREE.Mesh(new THREE.CircleGeometry(3, 64), new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 1 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+const clock = new THREE.Clock();
+let mixer, actions = {}, current;
+const params = new URLSearchParams(location.search);
+new GLTFLoader().load(params.get('src') || 'avatar.glb', (gltf) => {
+  const model = gltf.scene;
+  model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+  scene.add(model);
+  mixer = new THREE.AnimationMixer(model);
+  const ui = document.getElementById('ui');
+  for (const clip of gltf.animations) {
+    actions[clip.name] = mixer.clipAction(clip);
+    const b = document.createElement('button'); b.textContent = clip.name.replace('_', ' ');
+    b.onclick = () => play(clip.name); b.dataset.name = clip.name; ui.appendChild(b);
+  }
+  play(gltf.animations.find((c) => c.name === 'Idle') ? 'Idle' : gltf.animations[0].name);
+  document.getElementById('msg').textContent = `${gltf.animations.length} animations · drag to orbit, scroll to zoom`;
+  window.__ready = true;
+}, undefined, (e) => { document.getElementById('msg').textContent = 'Failed to load: ' + e; });
+
+function play(name) {
+  const next = actions[name];
+  if (current && current !== next) current.fadeOut(0.3);
+  next.reset().fadeIn(0.3).play(); current = next;
+  document.querySelectorAll('#ui button').forEach((b) => b.classList.toggle('on', b.dataset.name === name));
+}
+// test hook: pose a clip at a fixed time without blending
+window.__pose = (name, t, cam) => {
+  mixer.stopAllAction(); const a = actions[name]; a.reset().play(); a.time = t; a.weight = 1; mixer.update(0);
+  if (cam) { camera.position.set(...cam.pos); controls.target.set(...cam.target); controls.update(); }
+  renderer.render(scene, camera);
+};
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => { if (mixer && !window.__frozen) mixer.update(clock.getDelta()); renderer.render(scene, camera); });
+</script>
+</body>
+</html>
